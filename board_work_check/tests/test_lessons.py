@@ -145,20 +145,33 @@ def test_no_photo_in_class_means_no_lesson_finding() -> None:
     assert findings == []
 
 
-def test_follow_up_window_is_configurable() -> None:
+def test_review_detected_at_any_time_after_lesson_end() -> None:
     frame = obj("f", "frame", created="2026-10-20T02:00:00")
+    # Обновление через несколько дней после пары — всё равно признак работы.
     old = obj("task", "simple-text", parent="f", created="2026-10-20T02:00:00",
-              updated="2026-10-21T03:00:00", created_a=10, updated_a=10)
+              updated="2026-11-05T03:00:00", created_a=10, updated_a=10)
     image = obj("i", "image", parent="f", created="2026-10-20T04:00:00", created_a=20)
     role_support = [
         obj(f"r{i}", "simple-text", created=f"2026-10-19T{i + 1:02}:00:00",
             updated=f"2026-10-19T{i + 1:02}:10:00", updated_a=10)
         for i in range(3)
     ]
-    _, short = analyze_lessons(parsed([frame, old, image, *role_support]), follow_up_hours=12)
-    _, full = analyze_lessons(parsed([frame, old, image, *role_support]), follow_up_hours=24)
-    assert short[0].status == "no_review_signs_found"
-    assert full[0].status == "review_signs_found"
+    _, findings = analyze_lessons(parsed([frame, old, image, *role_support]))
+    assert findings[0].status == "review_signs_found"
+
+
+def test_teacher_addition_after_lesson_end_counts_as_work() -> None:
+    frame = obj("f", "frame", created="2026-10-20T02:00:00")
+    image = obj("i", "image", parent="f", created="2026-10-20T04:00:00", created_a=20)
+    added = obj("new-sticker", "sticker", parent="f", created="2026-10-21T06:00:00", created_a=10)
+    role_support = [
+        obj(f"r{i}", "simple-text", created=f"2026-10-19T{i + 1:02}:00:00",
+            updated=f"2026-10-19T{i + 1:02}:10:00", updated_a=10)
+        for i in range(3)
+    ]
+    _, findings = analyze_lessons(parsed([frame, image, added, *role_support]))
+    assert findings[0].status == "review_signs_found"
+    assert findings[0].reviewed_object_ids == ["new-sticker"]
 
 
 def test_render_groups_imported_ranges_and_sorts_remaining_lessons() -> None:
@@ -166,14 +179,14 @@ def test_render_groups_imported_ranges_and_sorts_remaining_lessons() -> None:
     image9 = obj("i9", "image", parent="f9", created="2026-10-20T04:00:00", created_a=20)
     frame10 = obj("f10", "frame", created="2026-10-20T02:00:00", label="Практика 10 - тема")
     image10 = obj("i10", "image", parent="f10", created="2026-10-20T04:00:00", created_a=20)
-    frame11 = obj("f11", "frame", created="2026-10-20T02:00:00", label="Практика 11 - тема")
-    image11 = obj("i11", "image", parent="f11", created="2026-10-20T04:00:00", created_a=20)
-    frame12 = obj("f12", "frame", created="2026-10-20T02:00:00", label="Практика 12 - тема")
-    image12 = obj("i12", "image", parent="f12", created="2026-10-20T04:00:00", created_a=20)
-    # Exactly three identical create timestamps on these lesson frames imply imported content.
+    # Один фрейм на диапазон пар 11-12 — как в реальных данных.
+    frame1112 = obj("f1112", "frame", created="2026-12-01T15:00:00", label="Практика 11-12 - тема")
+    image11 = obj("i11", "image", parent="f1112", created="2026-12-01T15:30:00", created_a=20)
+    image12 = obj("i12", "image", parent="f1112", created="2026-12-01T15:40:00", created_a=20)
+    # Массовый импорт на фреймах 9-10 (одно время создания).
     imported9 = [obj(f"a{i}", "simple-text", parent="f9", created="2026-10-19T01:00:00") for i in range(30)]
     imported10 = [obj(f"b{i}", "simple-text", parent="f10", created="2026-10-19T01:00:00") for i in range(30)]
-    lesson_frames = [frame12, frame10, frame9, frame11]
+    lesson_frames = [frame1112, frame10, frame9]
     teacher, findings = analyze_lessons(
         parsed([*lesson_frames, image9, image10, image11, image12, *imported9, *imported10]),
         Config.defaults(),
@@ -183,11 +196,31 @@ def test_render_groups_imported_ranges_and_sorts_remaining_lessons() -> None:
         teacher,
         findings,
     )
-    imported_line = "Пары 9-10 импортированы, их не анализируем."
-    assert imported_line in report
-    assert "Пара 11-12 не импортирована." in report
-    assert report.index(imported_line) < report.index("Пара 11-12 не импортирована.")
-    assert report.count("Пары 9-10 импортированы") == 1
+    assert "Пара 9-10 импорт" in report
+    assert "Все создано в одно время:" in report
+    assert "Уверенность в импорте:" in report
+    assert report.index("Пара 9-10 импорт") < report.index("Пара 11-12 Не импортирована")
+    assert "Время создания пары:" in report
+    assert "Время когда пара велась:" in report
+    assert "Работа с результатами студентов не велась" in report
+
+
+def test_render_shows_work_for_post_lesson_edit() -> None:
+    frame = obj("f", "frame", created="2026-10-20T02:00:00", label="Практика 11-12 - тема")
+    old = obj("task", "simple-text", parent="f", created="2026-10-20T02:00:00",
+              updated="2026-10-21T06:00:00", created_a=10, updated_a=10)
+    image = obj("i", "image", parent="f", created="2026-10-20T04:00:00", created_a=20)
+    role_support = [
+        obj(f"r{i}", "simple-text", created=f"2026-10-19T{i + 1:02}:00:00",
+            updated=f"2026-10-19T{i + 1:02}:10:00", updated_a=10)
+        for i in range(3)
+    ]
+    teacher, findings = analyze_lessons(parsed([frame, old, image, *role_support]))
+    report = render_lesson_text(parsed([frame, old, image, *role_support]), teacher, findings)
+    assert "Пара 11-12 Не импортирована" in report
+    assert "Время создания пары:" in report
+    assert "Время когда пара велась: 08:30-10:00" in report
+    assert "Работа с результатами студентов велась" in report
 
 
 def test_import_like_frame_caps_confidence() -> None:

@@ -134,13 +134,6 @@ def _print_diagnostics(
     help="Анализ по занятиям (основной) или прежний обзор всей доски.",
 )
 @click.option(
-    "--follow-up-hours",
-    type=click.IntRange(min=0, max=72),
-    default=24,
-    show_default=True,
-    help="Сколько часов после конца пары искать обработку результатов.",
-)
-@click.option(
     "--output",
     "output_format",
     type=click.Choice(["text", "json"]),
@@ -177,7 +170,6 @@ def cli_command(
     path: Path,
     threshold_real_minutes: float | None,
     analysis_mode: str,
-    follow_up_hours: int,
     output_format: str,
     save_json_path: Path | None,
     config_path: Path | None,
@@ -219,14 +211,16 @@ def cli_command(
         return _fail(f"ошибка чтения файла: {exc}", EXIT_FILE_ERROR)
 
     if analysis_mode == "lessons":
-        teacher, lessons = analyze_lessons(
-            parsed, config, follow_up_hours=follow_up_hours
-        )
+        teacher, lessons = analyze_lessons(parsed, config)
         lesson_payload = lesson_report_payload(parsed, teacher, lessons)
         if output_format == "json":
             click.echo(json.dumps(lesson_payload, ensure_ascii=False, indent=2))
         else:
-            click.echo(render_lesson_text(parsed, teacher, lessons))
+            click.echo(
+                render_lesson_text(
+                    parsed, teacher, lessons, timezone=config.timezone_name
+                )
+            )
         if save_json_path is not None:
             try:
                 save_json_path.write_text(
